@@ -2,7 +2,6 @@ package rest
 
 import (
 	"context"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-playground/validator/v10"
@@ -158,7 +157,7 @@ func (h *MealHandler) CreateTemplate(c *gin.Context) {
 	h.responseHelper.Created(c, templateResponse, "Meal template created successfully")
 }
 
-// ListTemplates handles listing meal templates
+// ListTemplates handles listing meal templates with pagination
 func (h *MealHandler) ListTemplates(c *gin.Context) {
 	ctx := middleware.GetContext(c)
 
@@ -168,35 +167,35 @@ func (h *MealHandler) ListTemplates(c *gin.Context) {
 		return
 	}
 
-	// Get and validate query parameters
+	// Parse pagination parameters
+	pagination := middleware.ParsePaginationParams(c)
 	mealType := c.Query("mealType")
-	limitStr := c.DefaultQuery("limit", "20")
-	offsetStr := c.DefaultQuery("offset", "0")
-
-	limit, err := strconv.Atoi(limitStr)
-	if err != nil || limit < 1 || limit > 100 {
-		limit = 20
-	}
-
-	offset, err := strconv.Atoi(offsetStr)
-	if err != nil || offset < 0 {
-		offset = 0
-	}
 
 	// Call service
-	templates, err := h.mealService.ListTemplates(ctx, userIDStr, mealType, limit, offset)
+	result, err := h.mealService.ListTemplates(ctx, userIDStr, mealType, pagination.Limit, pagination.Offset)
 	if h.handleServiceError(c, ctx, err, "list meal templates") {
 		return
 	}
 
 	// Convert to response
-	templateResponses := make([]response.MealTemplateResponse, len(templates))
-	for i, template := range templates {
+	templateResponses := make([]response.MealTemplateResponse, len(result.Templates))
+	for i, template := range result.Templates {
 		templateResponses[i] = mealTemplateToResponse(template)
 	}
 
-	h.logger.Info(ctx, "Meal templates listed successfully")
-	h.responseHelper.Success(c, templateResponses, "Meal templates listed successfully")
+	// Create paginated response
+	paginatedResponse := response.NewPaginatedResponse(
+		templateResponses,
+		int(result.Total),
+		pagination.Limit,
+		pagination.Offset,
+		"Meal templates listed successfully",
+	)
+
+	h.logger.Info(ctx, "Meal templates listed successfully",
+		logger.Int("count", len(templateResponses)),
+		logger.Int64("total", result.Total))
+	h.responseHelper.Success(c, paginatedResponse, "Meal templates listed successfully")
 }
 
 // GetTemplate handles getting a meal template

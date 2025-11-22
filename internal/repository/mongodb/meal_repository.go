@@ -80,6 +80,21 @@ func (r *mealTemplateRepository) GetByUser(ctx context.Context, userID primitive
 	return templates, nil
 }
 
+// CountByUser counts meal templates by user matching the filter
+func (r *mealTemplateRepository) CountByUser(ctx context.Context, userID primitive.ObjectID, mealType string) (int64, error) {
+	filter := bson.M{"userId": userID}
+	if mealType != "" {
+		filter["mealType"] = mealType
+	}
+
+	count, err := r.collection.CountDocuments(ctx, filter)
+	if err != nil {
+		return 0, fmt.Errorf("failed to count meal templates: %w", err)
+	}
+
+	return count, nil
+}
+
 // GetPublicTemplates retrieves public meal templates
 func (r *mealTemplateRepository) GetPublicTemplates(ctx context.Context, mealType string, limit, offset int) ([]*domain.MealTemplate, error) {
 	filter := bson.M{"isPublic": true}
@@ -104,6 +119,21 @@ func (r *mealTemplateRepository) GetPublicTemplates(ctx context.Context, mealTyp
 	}
 
 	return templates, nil
+}
+
+// CountPublicTemplates counts public meal templates matching the filter
+func (r *mealTemplateRepository) CountPublicTemplates(ctx context.Context, mealType string) (int64, error) {
+	filter := bson.M{"isPublic": true}
+	if mealType != "" {
+		filter["mealType"] = mealType
+	}
+
+	count, err := r.collection.CountDocuments(ctx, filter)
+	if err != nil {
+		return 0, fmt.Errorf("failed to count public meal templates: %w", err)
+	}
+
+	return count, nil
 }
 
 // Update updates a meal template

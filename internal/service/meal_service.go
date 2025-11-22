@@ -18,7 +18,9 @@ type MealTemplateRepository interface {
 	Create(ctx context.Context, template *domain.MealTemplate) error
 	GetByID(ctx context.Context, id primitive.ObjectID) (*domain.MealTemplate, error)
 	GetByUser(ctx context.Context, userID primitive.ObjectID, mealType string, limit, offset int) ([]*domain.MealTemplate, error)
+	CountByUser(ctx context.Context, userID primitive.ObjectID, mealType string) (int64, error)
 	GetPublicTemplates(ctx context.Context, mealType string, limit, offset int) ([]*domain.MealTemplate, error)
+	CountPublicTemplates(ctx context.Context, mealType string) (int64, error)
 	Update(ctx context.Context, template *domain.MealTemplate) error
 	Delete(ctx context.Context, id primitive.ObjectID) error
 }
@@ -186,8 +188,14 @@ func (s *MealService) GetTemplate(ctx context.Context, userID string, templateID
 	return template, nil
 }
 
-// ListTemplates lists meal templates for a user
-func (s *MealService) ListTemplates(ctx context.Context, userID string, mealType string, limit, offset int) ([]*domain.MealTemplate, error) {
+// ListTemplatesResult represents the result of listing templates with pagination
+type ListTemplatesResult struct {
+	Templates []*domain.MealTemplate
+	Total     int64
+}
+
+// ListTemplates lists meal templates for a user with pagination
+func (s *MealService) ListTemplates(ctx context.Context, userID string, mealType string, limit, offset int) (*ListTemplatesResult, error) {
 	s.logger.Info(ctx, "Listing meal templates", logger.String("meal_type", mealType))
 
 	// Convert userID to ObjectID
@@ -197,15 +205,53 @@ func (s *MealService) ListTemplates(ctx context.Context, userID string, mealType
 		return nil, fmt.Errorf("invalid user ID: %w", err)
 	}
 
-	// Get templates
-	templates, err := s.mealTemplateRepo.GetByUser(ctx, userIDObj, mealType, limit, offset)
-	if err != nil {
-		s.logger.Error(ctx, "Failed to list templates", logger.Error(err))
-		return nil, fmt.Errorf("failed to list templates: %w", err)
+	// Get templates and total count in parallel
+	type templatesResult struct {
+		templates []*domain.MealTemplate
+		err       error
+	}
+	type countResult struct {
+		count int64
+		err   error
 	}
 
-	s.logger.Info(ctx, "Meal templates listed successfully", logger.Int("count", len(templates)))
-	return templates, nil
+	templatesChan := make(chan templatesResult, 1)
+	countChan := make(chan countResult, 1)
+
+	// Fetch templates
+	go func() {
+		templates, err := s.mealTemplateRepo.GetByUser(ctx, userIDObj, mealType, limit, offset)
+		templatesChan <- templatesResult{templates: templates, err: err}
+	}()
+
+	// Fetch total count
+	go func() {
+		count, err := s.mealTemplateRepo.CountByUser(ctx, userIDObj, mealType)
+		countChan <- countResult{count: count, err: err}
+	}()
+
+	// Wait for both results
+	templatesRes := <-templatesChan
+	countRes := <-countChan
+
+	if templatesRes.err != nil {
+		s.logger.Error(ctx, "Failed to list templates", logger.Error(templatesRes.err))
+		return nil, fmt.Errorf("failed to list templates: %w", templatesRes.err)
+	}
+
+	if countRes.err != nil {
+		s.logger.Error(ctx, "Failed to count templates", logger.Error(countRes.err))
+		return nil, fmt.Errorf("failed to count templates: %w", countRes.err)
+	}
+
+	s.logger.Info(ctx, "Meal templates listed successfully",
+		logger.Int("count", len(templatesRes.templates)),
+		logger.Int64("total", countRes.count))
+
+	return &ListTemplatesResult{
+		Templates: templatesRes.templates,
+		Total:     countRes.count,
+	}, nil
 }
 
 // UpdateTemplate updates a meal template
